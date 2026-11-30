@@ -1184,14 +1184,27 @@ sub phase2_start_remote_cluster {
 
     my $res = PVE::Tunnel::write_tunnel($self->{tunnel}, $timeout, "start", $params);
 
-    foreach my $drive (keys %{ $res->{drives} }) {
-        $self->{stopnbd} = 1;
-        $self->{target_drive}->{$drive}->{drivestr} = $res->{drives}->{$drive}->{drivestr};
-        my $nbd_uri = $res->{drives}->{$drive}->{nbd_uri};
-        die "unexpected NBD uri for '$drive': $nbd_uri\n"
-            if $nbd_uri !~ s!/run/qemu-server/$remote_vmid\_!/run/qemu-server/$vmid\_!;
+    my $nbd = $params->{migrate_opts}->{nbd} // {};
+    for my $drive (sort keys $nbd->%*) {
+        my $info = delete($res->{drives}->{$drive}) or die "$drive: missing response from target\n";
+        $self->{target_drive}->{$drive}->{drivestr} = $info->{drivestr};
 
-        $self->{target_drive}->{$drive}->{nbd_uri} = $nbd_uri;
+        $self->{stopnbd} = 1;
+
+        my $remote_nbd_uri =
+            "nbd:unix:/run/qemu-server/${remote_vmid}_nbd.migrate:exportname=drive-${drive}";
+        my $local_nbd_uri =
+            "nbd:unix:/run/qemu-server/${vmid}_nbd.migrate:exportname=drive-${drive}";
+
+        if ($info->{nbd_uri} eq $remote_nbd_uri) {
+            $self->{target_drive}->{$drive}->{nbd_uri} = $local_nbd_uri;
+        } else {
+            die "unexpected NBD uri for '$drive': $info->{nbd_uri}\n";
+        }
+    }
+
+    if (my $extra_nbd_exports = join(', ', sort keys $res->{drives}->%*)) {
+        die "target reported more NBD exports than expected: $extra_nbd_exports\n";
     }
 
     return ($res->{migrate}, $res->{spice_port});
