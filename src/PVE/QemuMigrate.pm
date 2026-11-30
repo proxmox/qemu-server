@@ -1299,22 +1299,24 @@ sub phase2 {
         die "only UNIX sockets are supported for remote migration\n"
             if $tunnel_info->{proto} ne 'unix';
 
-        # untaint
-        my ($remote_socket) = $tunnel_info->{addr} =~ m|^(/run/qemu-server/\d+\.migrate)$|
-            or die "unexpected socket address '$tunnel_info->{addr}'\n";
-        my $local_socket = $remote_socket;
-        $local_socket =~ s/$remote_vmid/$vmid/g;
-        $tunnel_info->{addr} = $local_socket;
+        my $local_socket = "/run/qemu-server/${vmid}.migrate";
+        my $remote_socket = "/run/qemu-server/${remote_vmid}.migrate";
 
-        $self->log('info', "Setting up tunnel for '$local_socket'");
-        PVE::Tunnel::forward_unix_socket($self->{tunnel}, $local_socket, $remote_socket);
+        if ($tunnel_info->{addr} eq $remote_socket) {
+            $self->log('info', "Setting up tunnel for '$local_socket'");
+            PVE::Tunnel::forward_unix_socket($self->{tunnel}, $local_socket, $remote_socket);
+        } else {
+            die "unexpected socket address '$tunnel_info->{addr}'\n";
+        }
 
-        foreach my $remote_socket (@{ $tunnel_info->{unix_sockets} }) {
-            # untaint
-            ($remote_socket) = $remote_socket =~ m|^(/run/qemu-server/(?:(?!\.\./).)+\.migrate)$|
+        my $socket_map = {
+            "/run/qemu-server/${remote_vmid}_nbd.migrate" =>
+                "/run/qemu-server/${vmid}_nbd.migrate",
+        };
+
+        for my $remote_socket ($tunnel_info->{unix_sockets}->@*) {
+            my $local_socket = $socket_map->{$remote_socket}
                 or die "unexpected socket address '$remote_socket'\n";
-            my $local_socket = $remote_socket;
-            $local_socket =~ s/$remote_vmid/$vmid/g;
             next if $self->{tunnel}->{forwarded}->{$local_socket};
             $self->log('info', "Setting up tunnel for '$local_socket'");
             PVE::Tunnel::forward_unix_socket($self->{tunnel}, $local_socket, $remote_socket);
