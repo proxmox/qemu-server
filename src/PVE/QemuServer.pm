@@ -5086,6 +5086,7 @@ sub vmconfig_update_agent {
     my $hotplug_options = {
         fstrim_cloned_disks => 1,
         'sync-time-on-resume' => 1,
+        'freeze-fs' => 1,
     };
 
     my $old_agent = parse_guest_agent($conf->{agent});
