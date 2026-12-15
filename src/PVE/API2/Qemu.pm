@@ -954,7 +954,6 @@ my $generaloptions = {
     'startdate' => 1,
     'startup' => 1,
     'tdf' => 1,
-    'template' => 1,
 };
 
 my $vmpoweroptions = {
@@ -1159,6 +1158,8 @@ my $check_vm_modify_config_perm = sub {
             # the user needs Disk and PowerMgmt privileges to change the vmstate
             # also needs privileges on the storage, that will be checked later
             $rpcenv->check_vm_perm($authuser, $vmid, $pool, ['VM.Config.Disk', 'VM.PowerMgmt']);
+        } elsif ($opt eq 'template') {
+            $rpcenv->check_vm_perm($authuser, $vmid, $pool, ['VM.Allocate']);
         } else {
             # catches args, lock, etc.
             # new options will be checked here
@@ -2514,6 +2515,15 @@ my $update_vm_api = sub {
             $modified->{$opt} = 1;
             $conf = PVE::QemuConfig->load_config($vmid); # update/reload
 
+            if ($opt eq 'template') {
+                eval { PVE::QemuServer::check_base_volumes($storecfg, $conf); };
+                if ($@) {
+                    warn "base volume usage checks for failed - $@\n";
+                    $modified->{$opt} = 0;
+                    next;
+                }
+            }
+
             # value of what we want to delete, independent if pending or not
             my $val = $conf->{$opt} // $conf->{pending}->{$opt};
             if (!defined($val)) {
@@ -2765,6 +2775,14 @@ my $update_vm_api = sub {
                         if $param->{cipassword} !~ /^\$(?:[156]|2[ay])(\$.+){2}/;
                 }
                 $conf->{cipassword} = $param->{cipassword};
+            } elsif ($opt eq 'template' && $param->{$opt} == 0) {
+                eval { PVE::QemuServer::check_base_volumes($storecfg, $conf); };
+                if ($@) {
+                    warn "base volume usage checks failed - $@\n";
+                    $modified->{$opt} = 0;
+                    next;
+                }
+                $conf->{pending}->{$opt} = $param->{$opt};
             } else {
                 $conf->{pending}->{$opt} = $param->{$opt};
 

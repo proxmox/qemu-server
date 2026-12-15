@@ -1816,6 +1816,33 @@ sub check_type {
     }
 }
 
+sub check_base_volumes {
+    my ($storecfg, $conf, $check_may_fail) = @_;
+
+    PVE::QemuConfig->foreach_volume_full(
+        $conf,
+        { include_unused => 1 },
+        sub {
+            my ($ds, $drive) = @_;
+
+            return if drive_is_cdrom($drive) || drive_has_absolute_path($drive);
+
+            my $volid = $drive->{file};
+            my $result = eval { PVE::Storage::volume_is_base_and_used($storecfg, $volid) };
+            # early check, removal of volume will fail later anyway, so warning here is fine
+            if ($@) {
+                my $msg = "failed to check if volume '$volid' is used by linked clones: $@";
+                if ($check_may_fail) {
+                    log_warn($msg);
+                } else {
+                    die "$msg\n";
+                }
+            }
+            die "base volume '$volid' is still in use by linked cloned\n" if $result;
+        },
+    );
+}
+
 sub destroy_vm {
     my ($storecfg, $vmid, $skiplock, $replacement_conf, $purge_unreferenced) = @_;
 
@@ -1830,23 +1857,7 @@ sub destroy_vm {
 
     if ($conf->{template}) {
         # check if any base image is still used by a linked clone
-        PVE::QemuConfig->foreach_volume_full(
-            $conf,
-            { include_unused => 1 },
-            sub {
-                my ($ds, $drive) = @_;
-
-                return if drive_is_cdrom($drive) || drive_has_absolute_path($drive);
-
-                my $volid = $drive->{file};
-                my $result = eval { PVE::Storage::volume_is_base_and_used($storecfg, $volid) };
-                # early check, removal of volume will fail later anyway, so warning here is fine
-                log_warn("failed to check if volume '$volid' is used by linked clones: $@")
-                    if $@;
-                die "base volume '$volid' is still in use by linked cloned\n" if $result;
-
-            },
-        );
+        check_base_volumes($storecfg, $conf, 1);
     }
 
     my $volids = {};
