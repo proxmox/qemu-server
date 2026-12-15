@@ -1440,7 +1440,7 @@ __PACKAGE__->register_method({
         # own permissions predicate doesn't fire here - check VM.PowerMgmt up
         # front whenever the caller asked us to start the VM after creation.
         $rpcenv->check_vm_perm($authuser, $vmid, $pool, ['VM.PowerMgmt'])
-            if $start_after_create;
+            if $start_after_create || $live_restore;
 
         my $overwrite_only;
         if ($rpcenv->check($authuser, "/vms/$vmid", ['VM.Allocate'], 1)) {
