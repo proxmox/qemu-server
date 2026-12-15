@@ -243,6 +243,8 @@ my $check_drive_param = sub {
             my $vtype = (PVE::Storage::parse_volname($storecfg, $volid))[0];
             raise_param_exc({ $opt => "explicit 'media=cdrom' is required for iso images" })
                 if $vtype eq 'iso' && !(defined($drive->{media}) && $drive->{media} eq 'cdrom');
+            raise_param_exc({ $opt => "'vm-state' type volume only allowed as 'vmstate'" })
+                if $vtype eq 'vm-state';
         }
 
         $extra_checks->($drive) if $extra_checks;
@@ -285,8 +287,9 @@ my $check_storage_access = sub {
                 PVE::Storage::check_volume_access($rpcenv, $authuser, $storecfg, $vmid, $volid);
                 if ($storeid) {
                     my ($vtype) = PVE::Storage::parse_volname($storecfg, $volid);
-                    raise_param_exc({ $ds => "content type needs to be 'images' or 'iso'" })
-                        if !PVE::Storage::Common::vtype_matches($vtype, 'images')
+                    raise_param_exc({
+                        $ds => "content type needs to be 'vm-vol', 'images' or 'iso'" })
+                        if !PVE::Storage::Common::vtype_matches($vtype, 'vm-vol')
                         && $vtype ne 'iso';
                 }
             }
