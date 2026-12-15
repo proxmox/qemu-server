@@ -1309,7 +1309,7 @@ __PACKAGE__->register_method({
                 ),
                 archive => {
                     description =>
-                        "The backup archive. Either the file system path to a .tar or .vma file (use '-' to pipe data from stdin) or a proxmox storage backup volume identifier.",
+                        "The backup archive. Either the file system path to a .vma file (use '-' to pipe data from stdin) or a proxmox storage backup volume identifier.",
                     type => 'string',
                     optional => 1,
                     maxLength => 255,
@@ -1548,6 +1548,19 @@ __PACKAGE__->register_method({
                     'allow-identity-mismatch' => $allow_identity_mismatch,
                 };
                 if (my $volid = $archive->{volid}) {
+                    # early check
+                    if ($archive->{type} eq 'file') {
+                        my $info = eval {
+                            my $path = abs_filesystem_path($storecfg, $volid);
+                            PVE::Storage::archive_info($path);
+                        };
+                        if ($info) {
+                            die "Invalid archive type '$info->{type}'\n"
+                                if $info->{type} ne 'qemu';
+                            die "tar backups are not supported anymore\n"
+                                if $info->{format} eq 'tar';
+                        }
+                    }
                     # best effort, real check is after restoring!
                     my $merged = eval {
                         my $old_conf = PVE::Storage::extract_vzdump_config($storecfg, $volid);

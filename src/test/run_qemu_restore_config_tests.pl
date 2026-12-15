@@ -95,9 +95,10 @@ subtest 'missing MAC addresses of the backup are added' => sub {
     is($net->{firewall}, 1, 'other properties are kept');
 };
 
-# Restores through the create API and the restore paths for PBS, backup providers, VMA and legacy
-# tar archives, against the fake cluster filesystem. Storage, archive tools and other external
-# effects are mocked. The backups have no disks, so that no volumes get allocated.
+# Restores through the create API and the restore paths for PBS, backup
+# providers, and VMA archives, against the fake cluster filesystem. Storage,
+# archive tools and other external effects are mocked. The backups have no
+# disks, so that no volumes get allocated.
 
 my $runtime_dir = tempdir('restore-run-XXXXXX', DIR => '.', CLEANUP => 1);
 $PVE::QemuServer::Helpers::var_run_tmpdir = $runtime_dir;
@@ -111,7 +112,6 @@ my $ARCHIVES = {
     provider => 'provider:backup/vm-100-2025-01-01',
     'vma file' => '/var/lib/vz/dump/vzdump-qemu-100-2025_01_01-00_00_00.vma',
     'vma stdin' => '-',
-    tar => '/var/lib/vz/dump/vzdump-qemu-100-2025_01_01-00_00_00.tar',
 };
 my $BACKUP_FIREWALL = "[OPTIONS]\nenable: 1\n";
 
@@ -120,7 +120,6 @@ our $current_backup; # raw config of the backup
 our $fail_at = '';
 # the stat file that qmextract leaves: undef for none, 'directory' for one that cannot be read, or
 # its content
-our $tar_stat_file;
 my $calls = {}; # calls with effects on the target VM that tests check
 
 sub backup_config {
@@ -235,25 +234,12 @@ $qemu_server_module->mock(
         die "restoring the data failed\n" if $fail_at eq 'data';
         return $qemu_server_module->original('restore_update_config_line')->(@_);
     },
-    tar_archive_read_firstfile => sub { return 'qemu-server.conf'; },
-    # like 'tar' with qmextract and 'vma extract': write the config and report the VMA header
+    # like 'vma extract': write the config and report the VMA header
     run_command => sub {
         my ($cmd, %param) = @_;
 
-        if (!ref($cmd) && $cmd =~ m/^zcat -f\|tar xf /) {
-            die "unable to read the backup\n" if $fail_at eq 'read-config';
-            file_set_contents("$ENV{VZDUMP_TMPDIR}/qemu-server.conf", $current_backup);
-            # a failed restore leaves its temporary directory behind
-            my $statfile = "$ENV{VZDUMP_TMPDIR}/qmrestore.stat";
-            remove_tree($statfile);
-            if (defined($tar_stat_file)) {
-                if ($tar_stat_file eq 'directory') {
-                    make_path($statfile);
-                } else {
-                    file_set_contents($statfile, $tar_stat_file);
-                }
-            }
-            return 0;
+        if (!ref($cmd)) {
+            die "unexpected command '$cmd'\n";
         }
 
         my $vma = $cmd->[-1];
@@ -351,8 +337,7 @@ for my $type (sort keys $ARCHIVES->%*) {
         unlike(stored_config(100), qr/^lock:/m, 'lock removed');
         is(
             PVE::GuestHelpers::get_firewall_config_raw(100),
-            # legacy tar archives have no firewall config
-            $type eq 'tar' ? undef : $BACKUP_FIREWALL,
+            $BACKUP_FIREWALL,
             'firewall config of the backup restored',
         );
     };
@@ -398,8 +383,7 @@ subtest 'vma: an error of the restore setup is reported without the command line
     like($err, qr/^command 'sh -c .*' failed: exit code 1$/, 'failed command is named');
 };
 
-# legacy tar archives have no firewall config
-for my $type (grep { $_ ne 'tar' } sort keys $ARCHIVES->%*) {
+for my $type (sort keys $ARCHIVES->%*) {
     subtest "$type: failed restore puts the previous firewall config back" => sub {
         local $fail_at = 'data';
         for my $previous (undef, "[RULES]\nIN ACCEPT -p tcp -dport 22\n") {
@@ -482,32 +466,6 @@ subtest 'firewall config is put back before the VMID is released' => sub {
     restore_api('pbs', backup_config(), {});
     ok($reserved, 'VMID was still reserved');
     ok(!defined(stored_config(100)), 'and is released afterwards');
-};
-
-subtest 'tar: an allocation record that cannot be read keeps the VMID' => sub {
-    for my $case (
-        ['line that cannot be parsed', "garbage\n", qr/^unable to parse line in statfile/m],
-        [
-            'stat file that cannot be read',
-            'directory',
-            qr/^unable to read '.*qmrestore\.stat'/m,
-        ],
-    ) {
-        my ($what, $stat_file, $reported) = $case->@*;
-        reset_cluster();
-
-        local $fail_at = 'data';
-        local $tar_stat_file = $stat_file;
-        my ($err, $output) = restore_api('tar', backup_config(), {});
-        is($err, "restoring the data failed\n", "$what: restore failed");
-        like($output, $reported, "$what: reported");
-        like(stored_config(100), qr/^lock: create$/m, "$what: reservation is kept, locked");
-        like(
-            $output,
-            qr/^\Q$KEPT_LOCKED\E volumes of the restore$/m,
-            "$what: what is left is reported",
-        );
-    }
 };
 
 subtest 'failed removal of a restored volume keeps the VMID' => sub {
@@ -695,18 +653,6 @@ for my $type ('pbs', 'provider', 'vma file', 'vma stdin') {
     };
 }
 
-subtest 'tar: failed restore over an existing VM' => sub {
-    reset_cluster($TARGET_CONF);
-
-    local $fail_at = 'data';
-    my ($err, $output) = restore_api('tar', backup_config(), { force => 1 });
-    is($err, "restoring the data failed\n", 'restore failed');
-    unlike($output, qr/trying to remove 'create' lock/, "emptied config had the 'create' lock");
-    ok(defined(stored_config(100)), 'emptied config is kept');
-    unlike(stored_config(100), qr/^lock:/m, 'lock removed');
-    like($output, qr/error before or during data restore/, 'warning about the changed VM');
-};
-
 subtest 'failed live restore to a free VMID keeps the restored config' => sub {
     reset_cluster();
 
@@ -747,8 +693,7 @@ my $ADOPT_FAILED = "WARN: guest identity: unable to adopt backup uid $UID_BACKUP
 $ADOPT_FAILED = qr/^$ADOPT_FAILED$/m;
 my $KEPT_TARGET = qr/^guest identity: kept uid $UID_TARGET$/m;
 
-# legacy tar archives get no guest identity handling
-my @IDENTITY_ARCHIVES = grep { $_ ne 'tar' } sort keys $ARCHIVES->%*;
+my @IDENTITY_ARCHIVES = sort keys $ARCHIVES->%*;
 
 my $cases = [
     {

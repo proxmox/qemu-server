@@ -6414,68 +6414,6 @@ sub check_restore_permissions {
 }
 # vzdump restore implementation
 
-sub tar_archive_read_firstfile {
-    my $archive = shift;
-
-    die "ERROR: file '$archive' does not exist\n" if !-f $archive;
-
-    # try to detect archive type first
-    my $pid = open(my $fh, '-|', 'tar', 'tf', $archive)
-        || die "unable to open file '$archive'\n";
-    my $firstfile = <$fh>;
-    kill 15, $pid;
-    close $fh;
-
-    die "ERROR: archive contaions no data\n" if !$firstfile;
-    chomp $firstfile;
-
-    return $firstfile;
-}
-
-# Returns the number of volumes that could not be removed. qmextract creates the stat file before it
-# allocates a volume, so a stat file or a line of it that cannot be read counts as one.
-sub tar_restore_cleanup {
-    my ($storecfg, $statfile) = @_;
-
-    print STDERR "starting cleanup\n";
-
-    my $fd = IO::File->new($statfile, "r");
-    if (!$fd) {
-        return 0 if $!{ENOENT};
-        print STDERR "unable to read '$statfile' - $!\n";
-        return 1;
-    }
-
-    my $left = 0;
-    while (defined(my $line = <$fd>)) {
-        if ($line =~ m/vzdump:([^\s:]*):(\S+)$/) {
-            my $volid = $2;
-            eval {
-                if (classify_drive_file($volid) eq "absolute") {
-                    unlink($volid) || $!{ENOENT} || die "unlink failed - $!\n";
-                } else {
-                    PVE::Storage::vdisk_free($storecfg, $volid);
-                }
-                print STDERR "temporary volume '$volid' successfully removed\n";
-            };
-            if (my $err = $@) {
-                print STDERR "unable to cleanup '$volid' - $err";
-                $left++;
-            }
-        } else {
-            print STDERR "unable to parse line in statfile - $line";
-            $left++;
-        }
-    }
-    if ($fd->error()) {
-        print STDERR "unable to read '$statfile'\n";
-        $left++;
-    }
-    $fd->close();
-
-    return $left;
-}
-
 sub restore_file_archive {
     my ($archive, $vmid, $user, $opts) = @_;
 
@@ -6488,7 +6426,7 @@ sub restore_file_archive {
 
     # try to detect archive format
     if ($format eq 'tar') {
-        return restore_tar_archive($archive, $vmid, $user, $opts);
+        die "legacy tar format backups are no longer supported\n";
     } else {
         return restore_vma_archive($archive, $vmid, $user, $opts, $comp);
     }
@@ -7808,119 +7746,6 @@ sub restore_vma_archive {
     warn $@ if $@;
 
     PVE::AccessControl::add_vm_to_pool($vmid, $opts->{pool}) if $opts->{pool};
-}
-
-sub restore_tar_archive {
-    my ($archive, $vmid, $user, $opts) = @_;
-
-    if (scalar(keys $opts->{override_conf}->%*) > 0) {
-        my $keystring = join(' ', keys $opts->{override_conf}->%*);
-        die "cannot pass along options ($keystring) when restoring from tar archive\n";
-    }
-
-    if ($archive ne '-') {
-        my $firstfile = tar_archive_read_firstfile($archive);
-        die "ERROR: file '$archive' does not look like a QemuServer vzdump backup\n"
-            if $firstfile ne 'qemu-server.conf';
-    }
-
-    my $storecfg = PVE::Storage::config();
-
-    $opts->{progress}->{'target-changed'} = 1;
-    PVE::ReplicationState::delete_guest_states($vmid);
-
-    # avoid zombie disks when restoring over an existing VM -> cleanup first
-    # pass keep_empty_config=1 to keep the config (thus VMID) reserved for us
-    # skiplock=1 because qmrestore has set the 'create' lock itself already
-    my $vmcfgfn = PVE::QemuConfig->config_file($vmid);
-    destroy_vm($storecfg, $vmid, 1, { lock => 'create' }) if -f $vmcfgfn;
-
-    my $tocmd = "/usr/lib/qemu-server/qmextract";
-
-    $tocmd .= " --storage " . PVE::Tools::shellquote($opts->{storage}) if $opts->{storage};
-    $tocmd .= " --pool " . PVE::Tools::shellquote($opts->{pool}) if $opts->{pool};
-    $tocmd .= ' --prealloc' if $opts->{prealloc};
-    $tocmd .= ' --info' if $opts->{info};
-
-    # tar option "xf" does not autodetect compression when read from STDIN,
-    # so we pipe to zcat
-    my $cmd =
-        "zcat -f|tar xf "
-        . PVE::Tools::shellquote($archive) . " "
-        . PVE::Tools::shellquote("--to-command=$tocmd");
-
-    my $tmpdir = "/var/tmp/vzdumptmp$$";
-    mkpath $tmpdir;
-
-    local $ENV{VZDUMP_TMPDIR} = $tmpdir;
-    local $ENV{VZDUMP_VMID} = $vmid;
-    local $ENV{VZDUMP_USER} = $user;
-
-    my $conffile = PVE::QemuConfig->config_file($vmid);
-    my $new_conf_raw = '';
-
-    # disable interrupts (always do cleanups)
-    local $SIG{INT} = local $SIG{TERM} = local $SIG{QUIT} = local $SIG{HUP} =
-        sub { print STDERR "got interrupt - ignored\n"; };
-
-    eval {
-        # enable interrupts
-        local $SIG{INT} = local $SIG{TERM} = local $SIG{QUIT} = local $SIG{HUP} =
-            local $SIG{PIPE} = sub { die "interrupted by signal\n"; };
-
-        if ($archive eq '-') {
-            print "extracting archive from STDIN\n";
-            run_command($cmd, input => "<&STDIN");
-        } else {
-            print "extracting archive '$archive'\n";
-            run_command($cmd);
-        }
-
-        return if $opts->{info};
-
-        # read new mapping
-        my $map = {};
-        my $statfile = "$tmpdir/qmrestore.stat";
-        if (my $fd = IO::File->new($statfile, "r")) {
-            while (defined(my $line = <$fd>)) {
-                if ($line =~ m/vzdump:([^\s:]*):(\S+)$/) {
-                    $map->{$1} = $2 if $1;
-                } else {
-                    print STDERR "unable to parse line in statfile - $line\n";
-                }
-            }
-            $fd->close();
-        }
-
-        my $confsrc = "$tmpdir/qemu-server.conf";
-
-        my $srcfd = IO::File->new($confsrc, "r") || die "unable to open file '$confsrc'\n";
-
-        my $cookie = { netcount => 0 };
-        while (defined(my $line = <$srcfd>)) {
-            $new_conf_raw .= restore_update_config_line(
-                $cookie, $map, $line, $opts->{unique},
-            );
-        }
-
-        $srcfd->close();
-    };
-    if (my $err = $@) {
-        # what could not be removed keeps the VMID taken
-        $opts->{progress}->{'volumes-left'} = 1
-            if !$opts->{info} && tar_restore_cleanup($storecfg, "$tmpdir/qmrestore.stat");
-        die $err;
-    }
-    $opts->{progress}->{'volumes-kept'} = 1;
-
-    rmtree $tmpdir;
-
-    my $new_conf = restore_merge_config($conffile, $new_conf_raw, {});
-    check_restore_permissions(PVE::RPCEnvironment::get(), $user, $new_conf);
-    PVE::QemuConfig->write_config($vmid, $new_conf);
-
-    eval { rescan($vmid, 1); };
-    warn $@ if $@;
 }
 
 =head3 template_create($vmid, $conf [, $disk])
