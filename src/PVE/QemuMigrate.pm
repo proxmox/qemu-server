@@ -1305,6 +1305,7 @@ sub phase2 {
         if ($tunnel_info->{addr} eq $remote_socket) {
             $self->log('info', "Setting up tunnel for '$local_socket'");
             PVE::Tunnel::forward_unix_socket($self->{tunnel}, $local_socket, $remote_socket);
+            $tunnel_info->{addr} = $local_socket;
         } else {
             die "unexpected socket address '$tunnel_info->{addr}'\n";
         }
