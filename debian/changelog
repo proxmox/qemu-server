@@ -1,3 +1,10 @@
+qemu-server (9.2.26) trixie; urgency=medium
+
+  * remote migration: fix regression in 9.2.25 that broke live migration with
+    where the target VMID was different than the source VMID
+
+ -- Proxmox Support Team <support@proxmox.com>  Thu, 17 Dec 2026 16:52:50 +0100
+
 qemu-server (9.2.25) trixie; urgency=medium
 
   * agent: allow hot-applying freeze-fs option on running VMs, there is no
