@@ -1,3 +1,28 @@
+qemu-server (9.2.25) trixie; urgency=medium
+
+  * agent: allow hot-applying freeze-fs option on running VMs, there is no
+    direct guest interaction when changing the value.
+
+  * api: update: do not allow referencing vm-state volumes in regular drives,
+    restrict them to `vmstate` keys in the current or snapshot configuration,
+    which are managed by PVE.
+
+  * restore: drop legacy tar archive support, it was dropped on the backup side
+    in 2017, any still existing backups can easily be restored manually.
+
+  * api: extend template transition checks in config update endpoints, forbid
+    dropping of the `template` flag in case there are still linked clones.
+
+  * api: live-restore: require VM.PowerMgmt, since live-restoring entails
+    starting the VM.
+
+  * config: properly anchor parallel device option regex.
+
+  * migrate: remote: improve checks for NBD info returned by target, and match
+    socket addresses for forwarding exactly.
+
+ -- Proxmox Support Team <support@proxmox.com>  Thu, 17 Dec 2026 16:17:27 +0100
+
 qemu-server (9.2.24) trixie; urgency=medium
 
   * persist a generated MAC address for network devices without one when
